@@ -4615,13 +4615,13 @@ async function readReceiptFile(file) {
           - noteは「継続課金の経費入力ルールに基づき、日付は請求書発行日を記載。So-net請求書内のKDDI各種料金（譲渡/回収代行）は、インボイス番号は本請求書では採用せず、消費税対象外として処理。」
      c) 両要素ともpayeeは「ソニーネットワークコミュニケーションズ株式会社」、catは「通信費」
    - GMOとくとくBB請求書（GMOインターネット株式会社）の場合：
-     a) dateは「請求書発行日」を使用してください（So-netと同じ扱い）。
+     a) dateは「請求年月の月末日」を使用してください（例：請求年月が2026年10月なら 2026-10-31、2026年2月なら 2026-02-28）。※「請求書発行日」は、PDFをダウンロードした日が入るため使用しないでください。
      b) 要素は1つだけです（So-netのようなKDDI分割はありません）。明細内の割引行・値引行（クロスファミリー接続、工事費分割とその割引など）は個別に拾わず、「今回請求額（税込）」をamountにしてください。
      c) nameは「GMOとくとくBB 利用料 ○年○月度請求」の形式にしてください（○年○月は「請求年月」を使用。例：「GMOとくとくBB 利用料 2026年10月度請求」）。
      d) payeeは「GMOインターネット株式会社」、catは「通信費」、taxは「10」。
      e) invoiceNoは請求書記載の登録番号（T1011001032872）。
      f) taxAmountは請求書に記載の消費税額をそのまま入れてください（逆算しない）。
-     g) noteは「継続課金の経費入力ルールに基づき、日付は請求書発行日を記載。」
+     g) noteは「継続課金の経費入力ルールに基づき、日付は請求年月の月末日を記載。」
      h) 支払方法は法人クレジットカード（三井住友カード）で固定（システム側で自動設定されます）。
    - 楽天モバイル利用明細（楽天モバイル株式会社）の場合：
      a) dateは「発行日」ではなく、明細内の「ご利用期間」の**末尾の日付**を使用してください（例：ご利用期間「2026/02/01 - 2026/02/28」→ date は2026-02-28）。
@@ -7937,18 +7937,23 @@ function renderPettyCash() {
 function renderExpenses() {
   const { y, m } = state;
 
-  // 電気・ガス料金 未登録アラート（当月分の入力し忘れ防止。表示中の月ではなく実際の今月で判定）
+  // 毎月の入力忘れ防止アラート（電気料金・ガス料金・GMOとくとくBB・家賃）。表示中の月ではなく実際の今月で判定
   const utilNow = new Date();
   const utilY = utilNow.getFullYear(), utilM = utilNow.getMonth() + 1;
   const utilExpsThisMonth = state.expenses.filter(e => e.y === utilY && e.m === utilM);
-  const missingUtils = [];
-  if (!utilExpsThisMonth.some(e => e.name.includes('電気料金'))) missingUtils.push('電気料金');
-  if (!utilExpsThisMonth.some(e => e.name.includes('ガス料金'))) missingUtils.push('ガス料金');
+  const MONTHLY_MUST_HAVE = [
+    { label: '電気料金',       hint: '品名「電気料金」',         has: e => (e.name || '').includes('電気料金') },
+    { label: 'ガス料金',       hint: '品名「ガス料金」',         has: e => (e.name || '').includes('ガス料金') },
+    { label: 'GMOとくとくBB',  hint: '品名「GMOとくとくBB」（通信費）', has: e => (e.name || '').includes('GMOとくとくBB') },
+    { label: '家賃',           hint: '勘定科目「家賃」',         has: e => e.cat === '家賃' },
+  ];
+  const missingUtilItems = MONTHLY_MUST_HAVE.filter(it => !utilExpsThisMonth.some(it.has));
+  const missingUtils = missingUtilItems.map(it => it.label);
   const utilAlertEl = document.getElementById('utility-alert');
   if (utilAlertEl) {
     if (missingUtils.length > 0) {
       utilAlertEl.style.display = 'flex';
-      utilAlertEl.innerHTML = `<span style="font-size:16px">⚡</span><div><div style="font-weight:600;font-size:13px">${utilY}年${utilM}月分の「${missingUtils.join('」「')}」がまだ経費入力されていません</div><div style="font-size:11px;color:var(--muted);margin-top:2px">品名「${missingUtils.join('」「')}」で経費入力ページから登録してください</div></div>`;
+      utilAlertEl.innerHTML = `<span style="font-size:16px">⚡</span><div><div style="font-weight:600;font-size:13px">${utilY}年${utilM}月分の「${missingUtils.join('」「')}」がまだ経費入力されていません</div><div style="font-size:11px;color:var(--muted);margin-top:2px">経費入力ページから登録してください（${missingUtilItems.map(it => it.hint).join('、')}）</div></div>`;
     } else {
       utilAlertEl.style.display = 'none';
     }
