@@ -2848,13 +2848,21 @@ const calcReward = (yen, rate) => Math.floor(yen * rate / 100); // 税込報酬�
 //   'coin7' … 従来方式：コイン × 7円 × 料率（既存の配信者はすべてこれ）
 //   'fx'    … 換金額ベース：実際に日本円へ換金できた額 × 料率
 // 換金額ベースの配信1件あたりの円は、両替記録1件ごとに
-//   その記録の受取額（jpy） × この配信のコイン ÷ 記録の対象期間内にある全配信者のコイン合計
-// を足し合わせたもの。対象期間が未入力の両替記録は、その記録の年月の1日〜末日を対象期間とみなす。
+//   その記録の「1コインあたりの円」 × この配信のコイン
+// を足し合わせたもの。1コインあたりの円 ＝ 受取額（jpy） ÷ （記録のドル ÷ 0.05）。
+//   ＝ 実際に換金できたレート（USDC受取時の1%差引を含む）で、他の配信者の入力ずれの影響を受けない。
+//   記録のドルが未入力のときは予測：0.05 × 対象期間の売上レート（コイン加重平均） × (1 − USDC差引1%)。
+//   売上にレートも無いときだけ最終手段で 受取額 ÷ 期間内の全コイン。
+// 対象期間が未入力の両替記録は、その記録の年月の1日〜末日を対象期間とみなす。
 // どの両替記録の対象期間にも入っていない配信（＝まだ換金されていない）は推計で計算する：
-//   コイン × 0.05ドル × その配信のレート × (1 − 出金手数料2%)（＝推計売上と同じ式）
+//   コイン × 0.05ドル × (1 − USDC差引1%) × その配信のレート
 // 日払いはこの推計で仮払いし、両替記録が入った後の月末精算で確定額との差額を精算する。
 // ※ 紹介料は報酬方式に関係なく従来どおり「コイン × 7円」基準のまま（calcRefTotal は変更しない）
 const REWARD_BASIS_LABEL = { coin7: 'コイン×7円', fx: '換金額ベース', usd: 'ドル換算・当日確定' };
+const FX_USDC_FEE_PCT = 1; // USDC受取時にStripchat側で差し引かれる率（実績。ドル未入力の両替記録の予測にだけ使う）
+// 換金額ベースの配信者の「両替記録にまだ反映されていない配信」の報酬の元になる円の予測：コイン × 0.05 × (1−1%) × その配信のレート
+//   （共通の推計売上 estSalesYen の手数料2%とは別。ダッシュボード・月次損益の推計は変えない）
+const fxEstYen = (coins, rate) => Math.floor(coins * 0.05 * (1 - FX_USDC_FEE_PCT / 100) * rate + 1e-6);
 const isFxBasis = c => !!c && c.rewardBasis === 'fx';
 // 【v46】ドル換算・当日確定：コイン × 0.05ドル × 料率 × その配信のレート（出金手数料は引かない・換金を待たずにその日で確定）
 const isUsdBasis = c => !!c && c.rewardBasis === 'usd';
@@ -2869,7 +2877,7 @@ function fxRecordPeriod(r) {
 }
 // 配信ID → 換金額ベースの円（端数付き）。全配信者の売上で按分する（方式に関係なく、両替したドルは全員分のため）
 function fxAllocation() {
-  const sig = state.sales.length + '|' + (state.fxRecords || []).map(r => [r.id, r.jpy, r.dateFrom, r.dateTo, r.y, r.m].join(',')).join(';');
+  const sig = state.sales.length + '|' + (state.fxRecords || []).map(r => [r.id, r.jpy, r.usd, r.dateFrom, r.dateTo, r.y, r.m].join(',')).join(';');
   if (_fxAllocCache && _fxAllocSig === sig) return _fxAllocCache;
   const yenOf = {}, recIdsOf = {};
   (state.fxRecords || []).forEach(r => {
@@ -2878,8 +2886,16 @@ function fxAllocation() {
     const inPeriod = state.sales.filter(s => s.date && s.date >= from && s.date <= to);
     const totalCoins = inPeriod.reduce((a, s) => a + (s.coins || 0), 0);
     if (!(totalCoins > 0)) return;
+    let perCoin;
+    if (r.usd > 0) perCoin = r.jpy * 0.05 / r.usd;                     // 実際の換金レート
+    else {                                                              // ドル未入力：予測
+      const rated = inPeriod.filter(s => s.rate > 0 && s.coins > 0);
+      const rc = rated.reduce((a, s) => a + s.coins, 0);
+      perCoin = rc > 0 ? 0.05 * (rated.reduce((a, s) => a + s.coins * s.rate, 0) / rc) * (1 - FX_USDC_FEE_PCT / 100)
+                       : r.jpy / totalCoins;
+    }
     inPeriod.forEach(s => {
-      yenOf[s.id] = (yenOf[s.id] || 0) + (s.coins || 0) * r.jpy / totalCoins;
+      yenOf[s.id] = (yenOf[s.id] || 0) + (s.coins || 0) * perCoin;
       if (!recIdsOf[s.id]) recIdsOf[s.id] = [];
       recIdsOf[s.id].push(r.id);
     });
@@ -2894,7 +2910,7 @@ function saleBaseYen(s, c) {
   if (!isFxBasis(c)) return coinToYen(s.coins);
   const v = fxAllocation().yenOf[s.id];
   if (v != null) return Math.floor(v + 1e-6);          // 確定（両替記録あり）。浮動小数の誤差で1円落ちないよう微小値を足す
-  if (s.rate) return estSalesYen(s.coins, s.rate);     // 推計（まだ換金されていない）
+  if (s.rate) return fxEstYen(s.coins, s.rate);        // 推計（まだ換金されていない）
   return coinToYen(s.coins);                            // レートも未入力：最終手段として従来方式の額
 }
 // 'coin7' | 'fx-confirmed' | 'fx-estimate' | 'fx-norate' | 'usd' | 'usd-norate'
@@ -2924,7 +2940,7 @@ function casterFxStatusOfMonth(casterId, y, m) {
 // 配信1件ぶんの小さな目印（日払いの配信選択・売上一覧で使う）
 function fxSaleTagHtml(s, c) {
   const st = saleBasisStatus(s, c);
-  if (st === 'fx-estimate') return `<span style="color:var(--yellow);font-size:10px;margin-left:4px" title="換金額ベース：まだ両替記録の対象期間に入っていないため推計（コイン×0.05×レート×(1−${FX_FEE_PCT}%)）">推計</span>`;
+  if (st === 'fx-estimate') return `<span style="color:var(--yellow);font-size:10px;margin-left:4px" title="換金額ベース：まだ両替記録の対象期間に入っていないため推計（コイン×0.05×(1−${FX_USDC_FEE_PCT}%)×レート）">推計</span>`;
   if (st === 'fx-norate')   return `<span style="color:var(--red);font-size:10px;margin-left:4px" title="換金額ベース：レート未入力のため仮にコイン×7円で計算しています">レート未入力</span>`;
   if (st === 'usd-norate')  return `<span style="color:var(--red);font-size:10px;margin-left:4px" title="ドル換算・当日確定：レート未入力のため仮にコイン×7円で計算しています。レートを入力してください">レート未入力</span>`;
   if (st === 'fx-confirmed') return `<span style="color:var(--green);font-size:10px;margin-left:4px" title="換金額ベース：両替記録の受取額から按分して確定">💱確定</span>`;
@@ -6063,9 +6079,9 @@ function updateSalePreview() {
   }
   const c = getCaster(casterId);
   if (!c) return;
-  // 【v46】換金額ベースの配信者は、保存前の見積りなので推計（コイン×0.05×レート×(1−2%)）で出す
+  // 【v46】換金額ベースの配信者は、保存前の見積りなので推計（コイン×0.05×(1−1%)×レート）で出す
   const _pvRate = parseFloat(document.getElementById('s-rate').value) || null;
-  const salesAmt = isFxBasis(c) && _pvRate ? estSalesYen(coinsVal, _pvRate)
+  const salesAmt = isFxBasis(c) && _pvRate ? fxEstYen(coinsVal, _pvRate)
     : isUsdBasis(c) && _pvRate ? Math.floor(coinsVal * 0.05 * _pvRate + 1e-6)
     : coinToYen(coinsVal);
   const reward = isUsdBasis(c) && _pvRate ? saleRewardOf({ coins: coinsVal, rate: _pvRate }, c) : calcReward(salesAmt, c.rate);
@@ -6085,7 +6101,7 @@ function updateSalePreview() {
   const _pvLbl = document.getElementById('p-sales-label');
   if (_pvLbl) _pvLbl.textContent = isUsdBasis(c) ? (_pvRate ? `円換算（コイン×0.05×${_pvRate}）※報酬はこの日で確定` : '売上金額（コイン×7）※レート未入力のため仮')
     : !isFxBasis(c) ? '売上金額（コイン×7）'
-    : _pvRate ? `換金額の推計（コイン×0.05×${_pvRate}・${FX_FEE_NOTE}）※換金後に確定` : '売上金額（コイン×7）※レート未入力のため仮';
+    : _pvRate ? `換金額の推計（コイン×0.05×${_pvRate}・USDC差引-${FX_USDC_FEE_PCT}%）※換金後に確定` : '売上金額（コイン×7）※レート未入力のため仮';
   document.getElementById('p-reward').textContent = yen(reward);
   document.getElementById('p-src').textContent = yen(src);
   document.getElementById('p-transfer').textContent = yen(transfer);
