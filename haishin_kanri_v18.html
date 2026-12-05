@@ -300,7 +300,7 @@
               <div class="form-group"><label>配信者名 <span style="color:var(--red)">*</span></label><input id="c-name" placeholder="例：はなこ"></div>
               <div class="form-group"><label>報酬率（%）<span style="color:var(--red)">*</span></label><input id="c-rate" type="number" placeholder="例：70" step="0.1"></div>
               <div class="form-group"><label>紹介者</label><select id="c-ref"><option value="">なし</option></select></div>
-              <div class="form-group"><label>報酬の計算方式</label><select id="c-basis" title="換金額ベース：実際に日本円へ換金できた額（両替記録）× 料率。換金前の日払いは推計で仮払いし、月末精算で差額を精算します／ドル換算・当日確定：コイン×0.05ドル×料率×その日のレートで、その日に確定します"><option value="coin7">コイン×7円（従来）</option><option value="fx">換金額ベース（換金できた円×料率）</option><option value="usd">ドル換算・当日確定（コイン×0.05×レート×料率）</option></select></div>
+              <div class="form-group"><label>報酬の計算方式</label><select id="c-basis" title="換金額ベース：実際に日本円へ換金できた額（両替記録）× 料率。換金前の日払いは推計で仮払いし、月末精算で差額を精算します／ドル換算・当日確定：コイン×0.05ドル×料率×その日のレートで、その日に確定します"><option value="coin7">コイン×7円（従来）</option><option value="fx">換金額ベース（換金できた円×料率）</option><option value="usd">ドル換算・当日確定（コイン×0.05×レート×料率）</option><option value="pass">預り金（通過・源泉なし／損益に含めない）</option></select></div>
             </div>
           </div>
           <div style="margin-bottom:20px">
@@ -380,7 +380,7 @@
             <div class="form-group"><label>配信者名 <span style="color:var(--red)">*</span></label><input id="edit-name"></div>
             <div class="form-group"><label>報酬率（%）<span style="color:var(--red)">*</span></label><input id="edit-rate" type="number" step="0.1"></div>
             <div class="form-group"><label>紹介者</label><select id="edit-ref"><option value="">なし</option></select></div>
-            <div class="form-group"><label>報酬の計算方式</label><select id="edit-basis" title="換金額ベース：実際に日本円へ換金できた額（両替記録）× 料率。換金前の日払いは推計で仮払いし、月末精算で差額を精算します／ドル換算・当日確定：コイン×0.05ドル×料率×その日のレートで、その日に確定します"><option value="coin7">コイン×7円（従来）</option><option value="fx">換金額ベース（換金できた円×料率）</option><option value="usd">ドル換算・当日確定（コイン×0.05×レート×料率）</option></select></div>
+            <div class="form-group"><label>報酬の計算方式</label><select id="edit-basis" title="換金額ベース：実際に日本円へ換金できた額（両替記録）× 料率。換金前の日払いは推計で仮払いし、月末精算で差額を精算します／ドル換算・当日確定：コイン×0.05ドル×料率×その日のレートで、その日に確定します"><option value="coin7">コイン×7円（従来）</option><option value="fx">換金額ベース（換金できた円×料率）</option><option value="usd">ドル換算・当日確定（コイン×0.05×レート×料率）</option><option value="pass">預り金（通過・源泉なし／損益に含めない）</option></select></div>
           </div>
         </div>
 
@@ -2858,15 +2858,20 @@ const calcReward = (yen, rate) => Math.floor(yen * rate / 100); // 税込報酬�
 //   コイン × 0.05ドル × (1 − USDC差引1%) × その配信のレート
 // 日払いはこの推計で仮払いし、両替記録が入った後の月末精算で確定額との差額を精算する。
 // ※ 紹介料は報酬方式に関係なく従来どおり「コイン × 7円」基準のまま（calcRefTotal は変更しない）
-const REWARD_BASIS_LABEL = { coin7: 'コイン×7円', fx: '換金額ベース', usd: 'ドル換算・当日確定' };
+const REWARD_BASIS_LABEL = { coin7: 'コイン×7円', fx: '換金額ベース', usd: 'ドル換算・当日確定', pass: '預り金（通過）' };
 const FX_USDC_FEE_PCT = 1; // USDC受取時にStripchat側で差し引かれる率（実績。ドル未入力の両替記録の予測にだけ使う）
 // 換金額ベースの配信者の「両替記録にまだ反映されていない配信」の報酬の元になる円の予測：コイン × 0.05 × (1−1%) × その配信のレート
 //   （共通の推計売上 estSalesYen の手数料2%とは別。ダッシュボード・月次損益の推計は変えない）
 const fxEstYen = (coins, rate) => Math.floor(coins * 0.05 * (1 - FX_USDC_FEE_PCT / 100) * rate + 1e-6);
-const isFxBasis = c => !!c && c.rewardBasis === 'fx';
+// 【v47】預り金（通過）：所属前の未払い残高など、事務所の報酬ではなく「お預かりして本人に渡すだけ」のお金。
+//   税理士確認済み：源泉徴収なし／売上・費用（報酬）に計上しない／支払調書の対象外／帳簿は仮受金。
+//   円は換金額ベースと同じく両替記録の実レートで出す（isFxBasis も true）。
+const isPassCaster = c => !!c && c.rewardBasis === 'pass';
+const srcTaxFor = (c, amt) => isPassCaster(c) ? 0 : calcSrcTax(amt);
+const isFxBasis = c => !!c && (c.rewardBasis === 'fx' || c.rewardBasis === 'pass');
 // 【v46】ドル換算・当日確定：コイン × 0.05ドル × 料率 × その配信のレート（出金手数料は引かない・換金を待たずにその日で確定）
 const isUsdBasis = c => !!c && c.rewardBasis === 'usd';
-const normRewardBasis = v => (v === 'fx' || v === 'usd') ? v : 'coin7';
+const normRewardBasis = v => (v === 'fx' || v === 'usd' || v === 'pass') ? v : 'coin7';
 let _fxAllocCache = null, _fxAllocSig = '';
 function invalidateFxAlloc() { _fxAllocCache = null; }
 function fxRecordPeriod(r) {
@@ -2879,7 +2884,7 @@ function fxRecordPeriod(r) {
 function fxAllocation() {
   const sig = state.sales.length + '|' + (state.fxRecords || []).map(r => [r.id, r.jpy, r.usd, r.dateFrom, r.dateTo, r.y, r.m].join(',')).join(';');
   if (_fxAllocCache && _fxAllocSig === sig) return _fxAllocCache;
-  const yenOf = {}, recIdsOf = {};
+  const yenOf = {}, recIdsOf = {}, yenByRec = {};
   (state.fxRecords || []).forEach(r => {
     if (!(r.jpy > 0)) return;
     const { from, to } = fxRecordPeriod(r);
@@ -2895,14 +2900,27 @@ function fxAllocation() {
                        : r.jpy / totalCoins;
     }
     inPeriod.forEach(s => {
+      (yenByRec[r.id] = yenByRec[r.id] || {})[s.id] = (s.coins || 0) * perCoin;
       yenOf[s.id] = (yenOf[s.id] || 0) + (s.coins || 0) * perCoin;
       if (!recIdsOf[s.id]) recIdsOf[s.id] = [];
       recIdsOf[s.id].push(r.id);
     });
   });
-  _fxAllocCache = { yenOf, recIdsOf };
+  _fxAllocCache = { yenOf, recIdsOf, yenByRec };
   _fxAllocSig = sig;
   return _fxAllocCache;
+}
+// 預り金（通過）の配信者の売上に按分された円（月別／両替記録別）。損益の売上・元帳の売上高から外す額。
+function passYenOfMonth(y, m) {
+  return state.sales.filter(s => s.y === y && s.m === m && isPassCaster(getCaster(s.casterId)))
+    .reduce((a, s) => a + saleBaseYen(s, getCaster(s.casterId)), 0);
+}
+function passYenOfRecord(recId) {
+  const by = fxAllocation().yenByRec[recId] || {};
+  return Math.floor(Object.keys(by).reduce((a, sid) => {
+    const s = state.sales.find(x => x.id === +sid);
+    return a + (s && isPassCaster(getCaster(s.casterId)) ? by[sid] : 0);
+  }, 0) + 1e-6);
 }
 // 配信1件の「報酬計算の元になる円」
 function saleBaseYen(s, c) {
@@ -2950,6 +2968,7 @@ function fxSaleTagHtml(s, c) {
 function fxStatusBadgeHtml(casterId, y, m) {
   const st = casterFxStatusOfMonth(casterId, y, m);
   if (!st.fx) return '';
+  if (isPassCaster(getCaster(casterId))) return `<span class="badge badge-blue" title="預り金（通過）：事務所の報酬ではありません。源泉徴収なし・損益や支払調書に含めません（税理士確認済み）">🏦 預り金${st.allConfirmed ? '' : '（推計）'}</span>`;
   if (st.allConfirmed) return `<span class="badge badge-green" title="換金額ベース：この月の配信はすべて両替記録で確定しています">💱 換金額確定</span>`;
   const rest = st.estimate + st.norate;
   return `<span class="badge badge-yellow" title="換金額ベース：両替記録の対象期間に入っていない配信が${rest}件あり、推計で計算しています。月末精算は両替記録を入れてから行ってください">💱 推計${rest}件</span>`;
@@ -3147,7 +3166,7 @@ function calcMonthEndSettleDetail(y, m) {
 //   excessPrepaid   前払いが報酬合計を上回った分（＝入れすぎ。データの修正が必要な状態）
 function calcCasterMonthEndAllocation(casterId, y, m) {
   const c = getCaster(casterId);
-  const sales = salesOfMonth(y, m).filter(s => s.casterId === casterId).sort((a, b) => a.date.localeCompare(b.date));
+  const sales = salesOfMonthAll(y, m).filter(s => s.casterId === casterId).sort((a, b) => a.date.localeCompare(b.date));
   const dpList = dailyPaysOfMonth(y, m).filter(d => d.casterId === casterId);
   const totalPrepaid = dpList.reduce((s, d) => s + d.amount, 0);
 
@@ -3219,12 +3238,12 @@ function calcCasterMonthEndAllocation(casterId, y, m) {
 
 // 配信者ごとの見積り明細（請求額が正の配信者のみ）
 function calcMonthEndSettleByCaster(y, m) {
-  const sales = salesOfMonth(y, m);
+  const sales = salesOfMonthAll(y, m);
   const out = [];
   state.casters.forEach(c => {
     if (!sales.some(s => s.casterId === c.id)) return;
     const a = calcCasterMonthEndAllocation(c.id, y, m);
-    if (a.billable > 0) out.push({ casterId: c.id, gross: a.billable, src: calcSrcTax(a.billable) });
+    if (a.billable > 0) out.push({ casterId: c.id, gross: a.billable, src: srcTaxFor(c, a.billable) });
   });
   return out;
 }
@@ -3319,7 +3338,10 @@ function taxKeyLabel(key) {
 
 const getCaster = id => state.casters.find(c => c.id === id);
 const getReferrer = id => state.referrers.find(r => r.id === id);
-const salesOfMonth = (y, m) => state.sales.filter(s => s.y === y && s.m === m);
+// 預り金（通過）の配信者の売上は、損益・紹介料・ダッシュボード等の集計に含めない（salesOfMonth）。
+// 本人への支払い・月末精算・請求書など、その配信者自身の計算だけ salesOfMonthAll を使う。
+const salesOfMonthAll = (y, m) => state.sales.filter(s => s.y === y && s.m === m);
+const salesOfMonth = (y, m) => salesOfMonthAll(y, m).filter(s => !isPassCaster(getCaster(s.casterId)));
 const expOfMonth = (y, m) => state.expenses.filter(e => e.y === y && e.m === m);
 // P/L対象（prepaid_payment は除外）
 const isPlExpense = e => e.entryType !== 'prepaid_payment';
@@ -5655,7 +5677,11 @@ function fxSalesOfMonth(y, m) {
       // 内訳未入力の月跨ぎは反映しない（どちらの月か判断不能）
     }
   });
-  return { totalUsd, totalJpy, hasData: totalJpy > 0 };
+  // 【v47】預り金（通過）の配信者の分は事務所の売上ではないので、確定売上から外す（税理士確認済み）
+  const hasData = totalJpy > 0;
+  const passJpy = hasData ? Math.min(totalJpy, passYenOfMonth(y, m)) : 0;
+  const passUsd = hasData ? state.sales.filter(s => s.y === y && s.m === m && isPassCaster(getCaster(s.casterId))).reduce((a, s) => a + (s.coins || 0) * 0.05, 0) : 0;
+  return { totalUsd: totalUsd - passUsd, totalJpy: totalJpy - passJpy, grossJpy: totalJpy, passJpy, hasData };
 }
 
 // 対象期間の月跨ぎ判定・内訳欄表示制御
@@ -6086,7 +6112,7 @@ function updateSalePreview() {
     : coinToYen(coinsVal);
   const reward = isUsdBasis(c) && _pvRate ? saleRewardOf({ coins: coinsVal, rate: _pvRate }, c) : calcReward(salesAmt, c.rate);
   const refBaseReward = calcReward(coinToYen(coinsVal), c.rate);   // 紹介料（パターンB）は報酬方式に関係なくコイン×7円基準
-  const src = calcSrcTax(reward);
+  const src = srcTaxFor(c, reward);
   const transfer = reward - src;
   const ref = c.refId ? getReferrer(c.refId) : null;
   // 【v37】ここは「まだ保存していない1件」の見積りなので、日次方式の按分は適用しない。
@@ -6957,7 +6983,7 @@ function renderSales() {
     sCasterSel.onchange = updateSalePreview;
     document.getElementById('s-coins').oninput = updateSalePreview;
   }
-  const sales = salesOfMonth(y, m);
+  const sales = salesOfMonthAll(y, m);   // 月末精算サマリーは預り金の配信者も出す（紹介料の按分だけは下で除外）
   // 前払いセレクト
   const dpCasterSel = document.getElementById('dp-caster');
   if (dpCasterSel) {
@@ -6984,7 +7010,7 @@ function renderSales() {
     // v36：残額は共通関数から取る（請求書・配信者レポート・支払調書と同じ数字）
     const _alloc = calcCasterMonthEndAllocation(c.id, y, m);
     const remaining = _alloc.billable;
-    const remainingSrc = calcSrcTax(remaining > 0 ? remaining : 0);
+    const remainingSrc = srcTaxFor(c, remaining > 0 ? remaining : 0);
     // 【v46】換金額ベースの配信者：確定／推計の状態と、仮払い（日払い）が確定額を上回った分を表示
     const fxBadge = fxStatusBadgeHtml(c.id, y, m);
     const fxExcess = isFxBasis(c) && _alloc.excessPrepaid > 0
@@ -7103,10 +7129,10 @@ function renderSales() {
   // 【v37】紹介料は日次コイン合計で計算し、同日の各行へコイン比で按分した値を使う。
   // 表示・ソート・グループ合計・明細行のすべてがこの1つの割り当てを参照するので、
   // 行を足した額とグループ合計と紹介者報告書が必ず一致する。
-  const salesRefAlloc = calcRefAllocation(sales);
+  const salesRefAlloc = calcRefAllocation(sales.filter(x => !isPassCaster(getCaster(x.casterId))));
   // 【v45】🎯調整による紹介料の増減を一覧に出すため、「紹介者向け調整を一切しない本来の紹介料」も計算しておく。
   // 按分の合計は必ず日次の紹介料に一致するので、明細行の差を足すと合計行の差に一致する。
-  const salesRefAllocOrig = calcRefAllocation(sales.map(x => ({ ...x, refCoins: null })));
+  const salesRefAllocOrig = calcRefAllocation(sales.filter(x => !isPassCaster(getCaster(x.casterId))).map(x => ({ ...x, refCoins: null })));
   const refAdjDiffLine = (list) => {
     if (list.every(x => x.refCoins == null)) return '';
     const d = list.reduce((a, x) => a + refOfSale(salesRefAlloc, x.id).total - refOfSale(salesRefAllocOrig, x.id).total, 0);
@@ -7119,7 +7145,7 @@ function renderSales() {
     const c = getCaster(s.casterId);
     const sa = saleBaseYen(s, c);   // 【v46】換金額ベースの配信者は換金額（推計）
     const rw = c ? saleRewardOf(s, c) : 0;   // 【v46】方式ごとの報酬
-    const src = calcSrcTax(rw);
+    const src = srcTaxFor(c, rw);
     const rcParts = refOfSale(salesRefAlloc, s.id);
     const rc = rcParts.total;
     const office = calcOfficeSales(s.coins, s.rate, rw, rc);
@@ -7177,7 +7203,7 @@ function renderSales() {
     g.sales.forEach(s => {
       const sa = saleBaseYen(s, c);   // 【v46】換金額ベースの配信者は換金額（推計）
       const rw = c ? saleRewardOf(s, c) : 0;   // 【v46】方式ごとの報酬
-      const src = calcSrcTax(rw);
+      const src = srcTaxFor(c, rw);
       const rc = refOfSale(salesRefAlloc, s.id); // 【v37】日次方式で按分した額
       const office = calcOfficeSales(s.coins, s.rate, rw, rc.total);
       sumCoins   += s.coins;
@@ -7237,7 +7263,7 @@ function renderSales() {
       g.sales.forEach((s, idx) => {
         const sa = saleBaseYen(s, c);   // 【v46】換金額ベースの配信者は換金額（推計）
         const reward = c ? saleRewardOf(s, c) : 0;   // 【v46】方式ごとの報酬
-        const src = calcSrcTax(reward);
+        const src = srcTaxFor(c, reward);
         const rc = refOfSale(salesRefAlloc, s.id); // 【v37】日次方式で按分した額
         const r1=rc.r1, r2=rc.r2, rcTotal=rc.total;
         const office = calcOfficeSales(s.coins, s.rate, reward, rcTotal);
@@ -8190,7 +8216,7 @@ function renderPL() {
   ].join('');
 
   const confirmedHtml = hasFx
-    ? plBoxHtml('確定', fxSalesAmt, fxGross, fxOp, 'var(--green)')
+    ? plBoxHtml('確定', fxSalesAmt, fxGross, fxOp, 'var(--green)') + (fxSales.passJpy > 0 ? '<div style="font-size:11px;color:var(--muted);margin-top:8px">※ 両替額 ' + yen(fxSales.grossJpy) + ' のうち、預り金（通過）' + yen(fxSales.passJpy) + ' は事務所の売上ではないため除いています（本人へそのままお渡し・帳簿は仮受金）。</div>' : '')
     : '<div style="text-align:center;padding:40px 0;color:var(--muted)">両替記録がありません<br><span style="font-size:12px">両替入力ページで記録を追加してください</span></div>';
 
   // 配信者ごとに集計
@@ -8847,6 +8873,7 @@ function updateInvoicePreview() {
   const officeAddr = document.getElementById('office-address')?.value || '';
 
   const fmtDate = d => { if(!d) return ''; const [y,m,dd]=d.split('-'); return `${y}年${parseInt(m)}月${parseInt(dd)}日`; };
+  const passInv = isPassCaster(c);   // 【v47】預り金（通過）：報酬ではない・源泉なし・消費税なし
   let rows = [], totalReward = 0, totalSrc = 0, payDeadline = '', periodLabel = '', subject = '', hasPrepaid = false;
   let excessPrepaid = 0;   // 前払いが報酬合計を上回った分（＝入れすぎ。請求書には出さず画面で警告する）
 
@@ -8899,7 +8926,9 @@ function updateInvoicePreview() {
       // 前払いの超過によって残額がマイナスになることはもう起きない。
       if (remaining === 0) return;
       let label;
-      if ((s2.type||'normal') === 'adjust') {
+      if (passInv) {
+        label = `お預かり金のお渡し（所属前の未払い残高）　${s2.date} 分`;
+      } else if ((s2.type||'normal') === 'adjust') {
         label = `ライブ配信出演報酬　調整分（${s2.date}）`;
       } else if (dateCounts[s2.date] > 1) {
         dateIdx[s2.date] = (dateIdx[s2.date] || 0) + 1;
@@ -8907,7 +8936,7 @@ function updateInvoicePreview() {
       } else {
         label = `ライブ配信出演報酬　${s2.date} 配信分`;
       }
-      rows.push({ label, qty: 1, unitPrice: remaining, taxRate: 10, amount: remaining, src: 0, deduct: remaining < 0 });
+      rows.push({ label, qty: 1, unitPrice: remaining, taxRate: passInv ? 0 : 10, amount: remaining, src: 0, deduct: remaining < 0 });
     });
 
     // 配信に充当しきれなかった前払いは、控除行として明細に残す（黙って消さない）。
@@ -8924,7 +8953,7 @@ function updateInvoicePreview() {
     totalReward = alloc.billable;   // ＝ 報酬合計 − 前払い合計（月末精算サマリーと同じ関数から取る）
     // 源泉は合計税抜額に対して一括計算（行ごと合算より正確・1円ズレ防止）
     // マイナスの請求額に源泉徴収は発生しないので 0 とする
-    totalSrc    = totalReward > 0 ? calcSrcTax(totalReward) : 0;
+    totalSrc    = totalReward > 0 ? srcTaxFor(c, totalReward) : 0;
     const py = mm+1>12?my+1:my; const pm = mm+1>12?1:mm+1;
     payDeadline = `${py}年${pm}月22日`;
     periodLabel = `${my}年${mm}月分`;
@@ -8938,7 +8967,7 @@ function updateInvoicePreview() {
   // 税額内訳計算（控除後ベース）
   const taxable10 = rows.reduce((s,r)=>s+(r.taxRate===10?r.amount:0),0); // 月末分明細ベース（= totalReward）
   const taxable10gross = taxable10; // 控除行なし・統一
-  const tax10 = taxAmountOf(totalReward); // 税込から消費税を逆算
+  const tax10 = passInv ? 0 : taxAmountOf(totalReward); // 税込から消費税を逆算（預り金は消費税なし）
   const taxable8 = 0; // 軽減税率対象なし想定
   const nonTaxable = 0;
 
@@ -8948,7 +8977,9 @@ function updateInvoicePreview() {
     : '振込先未登録（配信者管理で登録してください）';
 
   // インボイス備考
-  const invoiceNote = c.invoice === 'yes' && c.invoiceNo
+  const invoiceNote = passInv
+    ? '本書は、所属前に Stripchat 上で生じた未払い残高等を、当社がお預かりして本人へお渡しする内容の書面です。\n事務所の報酬ではないため、源泉徴収および消費税はありません。'
+    : c.invoice === 'yes' && c.invoiceNo
     ? `登録番号：${escapeHtml(c.invoiceNo)}`
     : '当方は適格請求書発行事業者ではありません（登録番号なし）。\n本書は適格請求書（インボイス）ではありません。';
 
@@ -9045,8 +9076,8 @@ function updateInvoicePreview() {
             </tr>
             <tr>
               <td style="padding:5px 10px;border:1px solid #dde3ec">10%</td>
-              <td style="padding:5px 10px;text-align:right;border:1px solid #dde3ec;font-family:monospace">${fmt(taxExcluded(taxable10gross))}</td>
-              <td style="padding:5px 10px;text-align:right;border:1px solid #dde3ec;font-family:monospace">${fmt(taxAmountOf(taxable10gross))}</td>
+              <td style="padding:5px 10px;text-align:right;border:1px solid #dde3ec;font-family:monospace">${fmt(passInv ? 0 : taxExcluded(taxable10gross))}</td>
+              <td style="padding:5px 10px;text-align:right;border:1px solid #dde3ec;font-family:monospace">${fmt(passInv ? 0 : taxAmountOf(taxable10gross))}</td>
             </tr>
             <tr>
               <td style="padding:5px 10px;border:1px solid #dde3ec">軽減8%</td>
@@ -9060,7 +9091,7 @@ function updateInvoicePreview() {
             </tr>
             <tr>
               <td style="padding:5px 10px;border:1px solid #dde3ec">対象外</td>
-              <td style="padding:5px 10px;text-align:right;border:1px solid #dde3ec;font-family:monospace">0</td>
+              <td style="padding:5px 10px;text-align:right;border:1px solid #dde3ec;font-family:monospace">${passInv ? fmt(totalReward) : 0}</td>
               <td style="padding:5px 10px;text-align:right;border:1px solid #dde3ec;font-family:monospace">0</td>
             </tr>
           </table>
@@ -9070,7 +9101,7 @@ function updateInvoicePreview() {
           <table style="width:100%;border-collapse:collapse;font-size:12px">
             <tr>
               <td style="padding:6px 12px;border:1px solid #dde3ec;color:#555">小計（税抜）</td>
-              <td style="padding:6px 12px;border:1px solid #dde3ec;text-align:right;font-family:monospace">${fmt(taxExcluded(totalReward))}</td>
+              <td style="padding:6px 12px;border:1px solid #dde3ec;text-align:right;font-family:monospace">${fmt(passInv ? totalReward : taxExcluded(totalReward))}</td>
             </tr>
             <tr>
               <td style="padding:6px 12px;border:1px solid #dde3ec;color:#555">消費税</td>
@@ -11514,7 +11545,7 @@ function openMepModal(casterId, y, m, editId) {
   // 見積り額で上書きされてしまっていた。
   // v36：見積り額は共通関数から取る（請求書・月末精算サマリーと同じ数字）
   const remaining = calcCasterMonthEndAllocation(casterId, y, m).billable;
-  const remainingSrc = calcSrcTax(remaining > 0 ? remaining : 0);
+  const remainingSrc = srcTaxFor(getCaster(casterId), remaining > 0 ? remaining : 0);
   const transfer = (remaining > 0 ? remaining : 0) - remainingSrc;
 
   // デフォルト支払日：翌月22日
@@ -11946,7 +11977,7 @@ function renderWithholdingSelects() {
   const casterSel = document.getElementById('wh-caster');
   if (!casterSel) return;
   const prevCaster = casterSel.value;
-  casterSel.innerHTML = state.casters.map(c => `<option value="${c.id}" ${String(c.id)===prevCaster?'selected':''}>${escapeHtml(c.name)}</option>`).join('');
+  casterSel.innerHTML = state.casters.filter(c => !isPassCaster(c)).map(c => `<option value="${c.id}" ${String(c.id)===prevCaster?'selected':''}>${escapeHtml(c.name)}</option>`).join('');   // 【v47】預り金（通過）は支払調書の対象外
 
   // 作成日の初期値
   const whDate = document.getElementById('wh-date');
@@ -11966,7 +11997,7 @@ function renderWithholding() {
   const year      = parseInt(yearSel.value);
   const casterId  = parseInt(casterSel.value);
   const caster    = state.casters.find(c => c.id === casterId);
-  if (!caster) { el.innerHTML = '<div style="color:var(--muted);padding:24px;text-align:center">配信者を選択してください</div>'; return; }
+  if (!caster || isPassCaster(caster)) { el.innerHTML = '<div style="color:var(--muted);padding:24px;text-align:center">配信者を選択してください</div>'; return; }
 
   const payerName = document.getElementById('wh-payer-name')?.value || 'それいけ合同会社';
   const payerAddr = document.getElementById('wh-payer-address')?.value || '';
@@ -11999,7 +12030,7 @@ function renderWithholding() {
     const remaining    = mepRecord ? (mepRecord.amount || 0) + (mepRecord.srcTax || 0)
                                    : (estRemaining > 0 ? estRemaining : 0);
     const remainingSrc = mepRecord ? (mepRecord.srcTax || 0)
-                                   : calcSrcTax(estRemaining > 0 ? estRemaining : 0);
+                                   : srcTaxFor(getCaster(casterId), estRemaining > 0 ? estRemaining : 0);
     // 支払金額も実績ベース（前払いの税込報酬合計＋月末精算の税込支払額）
     const mPaid = mDailyAmt + remaining;
     totalReward += mPaid;
@@ -12650,10 +12681,13 @@ async function downloadLedgerXlsx() {
     const allEntries = []; // { ...entry, accounts: [関連する勘定科目] }
 
     // 1. 売上高：date_toでグルーピング
+    // 【v47】預り金（通過）の配信者に按分された円は売上高ではなく「仮受金」として計上する（税理士確認済み）
     const salesByDateTo = {};
     exchanges.forEach(x => {
       const dt = x.dateTo;
-      salesByDateTo[dt] = (salesByDateTo[dt] || 0) + (x.jpy || 0);
+      const passJ = passYenOfRecord(x.id);
+      salesByDateTo[dt] = (salesByDateTo[dt] || 0) + (x.jpy || 0) - passJ;
+      if (passJ > 0) allEntries.push({ date: dt, note: '預り金（所属前の未払い残高）の入金', debitAcc: '現金', debitAmt: passJ, creditAcc: '仮受金', creditAmt: passJ });
     });
     Object.entries(salesByDateTo).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([dt, jpy]) => {
       if (jpy <= 0) return;
@@ -12671,6 +12705,10 @@ async function downloadLedgerXlsx() {
       const stax  = dp.srcTax || 0;   // 源泉徴収税額
       const cash  = gross - stax;     // 実際に振り込んだ額
       const note  = `日払い：${casterName(dp.casterId)}`;
+      if (isPassCaster(getCaster(dp.casterId))) {   // 【v47】預り金の返還：外注費ではなく仮受金の取り崩し（消費税なし）
+        allEntries.push({ date: dp.date, note: `預り金のお渡し：${casterName(dp.casterId)}`, debitAcc: '仮受金', debitAmt: cash, creditAcc: '現金', creditAmt: cash });
+        return;
+      }
       const debitTaxCategory = '課税10%';
       const debitTaxAmt = calcExpTax(gross, 10);
       const debitInvoiceNo = casterInvoiceNo(dp.casterId);
@@ -12689,6 +12727,10 @@ async function downloadLedgerXlsx() {
       const stax  = mp.srcTax || 0;   // 源泉徴収税額
       const gross = cash + stax;      // 税込報酬
       const note  = `月末精算：${casterName(mp.casterId)}（${mp.targetY}/${mp.targetM}）`;
+      if (isPassCaster(getCaster(mp.casterId))) {   // 【v47】預り金の返還：外注費ではなく仮受金の取り崩し（消費税なし）
+        allEntries.push({ date: mp.payDate, note: `預り金のお渡し：${casterName(mp.casterId)}（${mp.targetY}/${mp.targetM}）`, debitAcc: '仮受金', debitAmt: gross, creditAcc: '現金', creditAmt: gross });
+        return;
+      }
       const debitTaxCategory = '課税10%';
       const debitTaxAmt = calcExpTax(gross, 10);
       const debitInvoiceNo = casterInvoiceNo(mp.casterId);
@@ -12745,7 +12787,7 @@ async function downloadLedgerXlsx() {
     });
 
     // --- シート順序 ---
-    const fixedOrder = ['売上高', '現金', '外注費', '預り金', '長期前払費用'];
+    const fixedOrder = ['売上高', '現金', '外注費', '預り金', '仮受金', '長期前払費用'];
     const expCats = [...new Set(expenses.map(e => e.cat || 'その他'))].sort();
     const allAccounts = [...fixedOrder];
     expCats.forEach(c => { if (!allAccounts.includes(c)) allAccounts.push(c); });
