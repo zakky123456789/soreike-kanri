@@ -3277,7 +3277,8 @@ function monthEndDuplicates() {
 }
 
 function monthEndSettleActual(y, m) {
-  const recorded = dedupeMonthEndPays(state.monthEndPays.filter(p => p.targetY === y && p.targetM === m)).kept;
+  // 【v47】預り金（通過）の配信者は報酬の支払いではないので、源泉税の集計・納付書の人員／支払額に入れない
+  const recorded = dedupeMonthEndPays(state.monthEndPays.filter(p => p.targetY === y && p.targetM === m && !isPassCaster(getCaster(p.casterId)))).kept;
   const recordedIds = new Set(recorded.map(p => p.casterId));
   let src = 0, gross = 0;
   const casterIds = new Set();
@@ -3290,7 +3291,7 @@ function monthEndSettleActual(y, m) {
   // 支払い記録のない配信者は見積りで補う
   let estimateCount = 0;
   calcMonthEndSettleByCaster(y, m).forEach(x => {
-    if (recordedIds.has(x.casterId)) return;
+    if (recordedIds.has(x.casterId) || isPassCaster(getCaster(x.casterId))) return;
     src += x.src; gross += x.gross; casterIds.add(x.casterId); estimateCount++;
   });
   return { src, gross, persons: casterIds.size, casterIds,
@@ -8374,7 +8375,7 @@ function renderTax() {
   for (let i = 0; i < 12; i++) {
     let y = anchorY, m = anchorM - i;
     while (m <= 0) { m += 12; y--; }
-    const dailyPays = dailyPaysByPayMonth(y, m);
+    const dailyPays = dailyPaysByPayMonth(y, m).filter(d => !isPassCaster(getCaster(d.casterId)));   // 【v47】預り金は対象外
 
     // 前払い分：支払月の翌月10日（対象月ごとに分割表示）
     const dlM = m+1>12?1:m+1; const dlY = m+1>12?y+1:y;
