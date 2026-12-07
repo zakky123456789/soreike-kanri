@@ -7993,17 +7993,18 @@ function renderPettyCash() {
 function renderExpenses() {
   const { y, m } = state;
 
-  // 毎月の入力忘れ防止アラート（電気料金・ガス料金・GMOとくとくBB・家賃）。表示中の月ではなく実際の今月で判定
+  // 毎月の入力忘れ防止アラート（電気料金・ガス料金・家賃）。表示中の月ではなく実際の今月で判定
+  // ※GMOとくとくBBは2026/11〜12の請求が0円（請求なし）のため外し、令和9年（2027年）1月分から再び対象にする
   const utilNow = new Date();
   const utilY = utilNow.getFullYear(), utilM = utilNow.getMonth() + 1;
   const utilExpsThisMonth = state.expenses.filter(e => e.y === utilY && e.m === utilM);
   const MONTHLY_MUST_HAVE = [
     { label: '電気料金',       hint: '品名「電気料金」',         has: e => (e.name || '').includes('電気料金') },
     { label: 'ガス料金',       hint: '品名「ガス料金」',         has: e => (e.name || '').includes('ガス料金') },
-    { label: 'GMOとくとくBB',  hint: '品名「GMOとくとくBB」（通信費）', has: e => (e.name || '').includes('GMOとくとくBB') },
+    { label: 'GMOとくとくBB',  hint: '品名「GMOとくとくBB」（通信費）', has: e => (e.name || '').includes('GMOとくとくBB'), fromYm: 202701 },
     { label: '家賃',           hint: '勘定科目「家賃」',         has: e => e.cat === '家賃' },
   ];
-  const missingUtilItems = MONTHLY_MUST_HAVE.filter(it => !utilExpsThisMonth.some(it.has));
+  const missingUtilItems = MONTHLY_MUST_HAVE.filter(it => (!it.fromYm || utilY * 100 + utilM >= it.fromYm) && !utilExpsThisMonth.some(it.has));
   const missingUtils = missingUtilItems.map(it => it.label);
   const utilAlertEl = document.getElementById('utility-alert');
   if (utilAlertEl) {
