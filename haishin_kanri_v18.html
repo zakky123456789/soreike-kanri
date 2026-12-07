@@ -144,6 +144,12 @@
   .sub-table tr:first-child td { border-top: none; }
   .coin-badge { background: rgba(251,191,36,0.15); color: var(--yellow); padding: 2px 8px; border-radius: 10px; font-size: 11px; font-family: var(--mono); }
 
+  /* ===== PC：サイドバーはスクロールしても左に固定／売上・経費の月切替は右上に追従 ===== */
+  @media (min-width: 769px) {
+    .sidebar { position: sticky; top: 0; height: 100vh; align-self: start; overflow-y: auto; }
+    .month-nav.month-nav-float { position: fixed; top: 18px; right: 28px; z-index: 300; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.25); }
+  }
+
   /* ===== スマホ対応 ===== */
   @media (max-width: 768px) {
     /* レイアウト */
@@ -1044,7 +1050,7 @@
     <div class="page" id="page-sales">
       <div class="page-header">
         <div class="page-title">売上入力</div>
-        <div class="month-nav">
+        <div class="month-nav month-nav-float">
           <button onclick="changeMonth(-1)">◀</button>
           <div class="month-label" onclick="openMonthPicker()" id="ml-sales"></div>
           <button onclick="changeMonth(1)">▶</button>
@@ -1177,7 +1183,7 @@
     <div class="page" id="page-expenses">
       <div class="page-header">
         <div class="page-title">経費入力</div>
-        <div class="month-nav">
+        <div class="month-nav month-nav-float">
           <button onclick="changeMonth(-1)">◀</button>
           <div class="month-label" onclick="openMonthPicker()" id="ml-exp"></div>
           <button onclick="changeMonth(1)">▶</button>
@@ -4962,10 +4968,6 @@ async function addCheckedReceipts() {
     const excludeManager = document.getElementById(`rc-excl-${r._id}`)?.checked || false;
     const note = document.getElementById(`rc-note-${r._id}`)?.value.trim() || '';
     if (!date || !name || isNaN(amount)) continue;
-    if (r._totalInFile && r._totalInFile > 1) {
-      const idx = (r._indexInFile ?? 0) + 1;
-      name = `【分割${idx}/${r._totalInFile}】${name}`;
-    }
     const [ey, em] = date.split('-').map(Number);
     const invoiceNo = document.getElementById(`rc-invoice-${r._id}`)?.value.trim() || '';
     // インボイス「ある」を選択したのに入力が不完全な場合はエラー
@@ -4998,6 +5000,17 @@ async function addCheckedReceipts() {
     document.getElementById('receipt-add-msg').textContent = '⚠️ チェックされた有効なデータがありません';
     return;
   }
+
+  // 【分割N/M】は「今回実際に登録する同一ファイルの件数」で振り直す。
+  // （AI読取時点の件数で固定すると、カードを削除・チェック解除して分割を解いても分割扱いで登録されてしまう）
+  const _splitCnt = {};
+  toAdd.forEach(it => { const k = it.r._sourceFile || it.r._filename || '_unknown'; _splitCnt[k] = (_splitCnt[k] || 0) + 1; });
+  const _splitIdx = {};
+  toAdd.forEach(it => {
+    const k = it.r._sourceFile || it.r._filename || '_unknown';
+    _splitIdx[k] = (_splitIdx[k] || 0) + 1;
+    if (_splitCnt[k] > 1) it.name = `【分割${_splitIdx[k]}/${_splitCnt[k]}】${it.name}`;
+  });
 
   document.getElementById('receipt-add-msg').textContent = '⏳ 保存中...';
 
