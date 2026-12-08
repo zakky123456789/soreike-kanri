@@ -12014,14 +12014,15 @@ function renderWithholding() {
   const caster    = state.casters.find(c => c.id === casterId);
   if (!caster || isPassCaster(caster)) { el.innerHTML = '<div style="color:var(--muted);padding:24px;text-align:center">配信者を選択してください</div>'; return; }
 
-  const payerName = document.getElementById('wh-payer-name')?.value || 'それいけ合同会社';
-  const payerAddr = document.getElementById('wh-payer-address')?.value || '';
-  const payerTel  = document.getElementById('wh-payer-tel')?.value || '';
+  const payerName = escapeHtml(document.getElementById('wh-payer-name')?.value || 'それいけ合同会社');
+  const payerAddr = escapeHtml(document.getElementById('wh-payer-address')?.value || '');
+  const payerTel  = escapeHtml(document.getElementById('wh-payer-tel')?.value || '');
 
   // 年間集計（1月〜12月、target_y/target_m基準）
   let totalReward = 0;
   let totalSrcTax = 0;
   const monthRows = [];
+  const payRows = [];   // 月別支払集計（参考）：支払1回につき1行
 
   for (let m = 1; m <= 12; m++) {
     const mSales = state.sales.filter(s => s.casterId === casterId && s.y === year && s.m === m);
@@ -12048,12 +12049,18 @@ function renderWithholding() {
                                    : srcTaxFor(getCaster(casterId), estRemaining > 0 ? estRemaining : 0);
     // 支払金額も実績ベース（前払いの税込報酬合計＋月末精算の税込支払額）
     const mPaid = mDailyAmt + remaining;
+    mDailyPays.forEach(d => payRows.push({ date: d.date || '', tm: m, amt: d.amount, src: d.srcTax }));
+    if (mepRecord) payRows.push({ date: mepRecord.payDate || '', tm: m, amt: remaining, src: remainingSrc });
+    else if (remaining > 0) payRows.push({ date: '', tm: m, amt: remaining, src: remainingSrc });
     totalReward += mPaid;
     totalSrcTax += mDailySrc + remainingSrc;
-    if (mSales.length > 0) {
+    if (mSales.length > 0 || mPaid > 0) {   // 支払いがある月は売上が無くても行に出す（合計と明細を一致させる）
       monthRows.push({ m, mReward: mPaid, mDailyAmt, mDailySrc, remaining, remainingSrc, dailyPayDates, endPayDate });
     }
   }
+
+  // 参考表：支払日の古い順（支払日が無い＝未払の見積りは最後に対象月順）
+  payRows.sort((a, b) => (a.date && b.date) ? a.date.localeCompare(b.date) : a.date ? -1 : b.date ? 1 : a.tm - b.tm);
 
   // 和暦変換
   const wareki = year >= 2019 ? `令和${year - 2018}` : year >= 1989 ? `平成${year - 1988}` : `昭和${year - 1925}`;
@@ -12093,6 +12100,7 @@ function renderWithholding() {
     return `
     <div style="margin-bottom:24px; page-break-inside:avoid;">
       <table class="wh-form" style="margin-bottom:0">
+        <colgroup><col style="width:28px"><col style="width:20%"><col style="width:20%"><col style="width:15%"><col style="width:15%"><col></colgroup>
         <!-- タイトル行 -->
         <tr>
           <td colspan="6" class="wh-title-row">
@@ -12107,7 +12115,7 @@ function renderWithholding() {
           <td colspan="5">
             <div class="wh-cell">
               <div class="wh-label">住所（居所）又は所在地</div>
-              <div class="wh-val">${caster.zip ? '〒' + caster.zip + '　' : ''}${caster.address ? escapeHtml(caster.address) : '　'}</div>
+              <div class="wh-val">${caster.zip ? '〒' + escapeHtml(String(caster.zip).replace(/^(\d{3})-?(\d{4})$/, '$1-$2')) + '　' : ''}${caster.address ? escapeHtml(caster.address) : '　'}</div>
             </div>
           </td>
         </tr>
@@ -12121,7 +12129,7 @@ function renderWithholding() {
           <td colspan="2">
             <div class="wh-cell">
               <div class="wh-label">個人番号又は法人番号</div>
-              <div class="wh-val" style="color:#aaa;font-size:10px">（記載省略）</div>
+              ${showMonthDetail ? '<div class="wh-val" style="color:#aaa;font-size:10px">（記載省略）</div>' : '<div class="wh-val">&nbsp;</div>'}
             </div>
           </td>
         </tr>
@@ -12188,7 +12196,7 @@ function renderWithholding() {
           <td colspan="2">
             <div class="wh-cell">
               <div class="wh-label">個人番号又は法人番号</div>
-              <div class="wh-val" style="font-size:12px;font-family:monospace">410003004203</div>
+              <div class="wh-val" style="font-size:12px;font-family:monospace">2410003004203</div>
             </div>
           </td>
         </tr>
@@ -12210,44 +12218,32 @@ function renderWithholding() {
         </tr>
       </table>
 
-      ${showMonthDetail && monthRows.length > 0 ? `
+      ${showMonthDetail && payRows.length > 0 ? `
       <div style="margin-top:8px;padding:8px 4px;border:1px solid #ccc;background:#fafafa">
-        <div style="font-size:10px;font-weight:700;color:#333;margin-bottom:4px">月別支払集計（参考）</div>
+        <div style="font-size:10px;font-weight:700;color:#333;margin-bottom:4px">支払明細（参考）</div>
         <table class="wh-month-tbl">
           <thead><tr>
-            <th>月</th>
-            <th>前払支払日</th>
-            <th>前払支払額</th>
-            <th>前払時源泉徴収税額</th>
-            <th>後払支払日</th>
-            <th>後払支払額</th>
-            <th>後払時源泉徴収税額</th>
-            <th>源泉合計</th>
+            <th>支払日</th>
+            <th>対象月</th>
+            <th>支払金額（税込）</th>
+            <th>源泉徴収税額</th>
           </tr></thead>
           <tbody>
-            ${monthRows.map(r => `<tr>
-              <td>${r.m}月</td>
-              <td class="date-cell">${r.dailyPayDates.length > 0 ? r.dailyPayDates.map(d => d.replace(/-/g,'/')).join('<br>') : '-'}</td>
-              <td>${r.mDailyAmt > 0 ? yen(r.mDailyAmt) : '-'}</td>
-              <td>${r.mDailySrc > 0 ? yen(r.mDailySrc) : '-'}</td>
-              <td class="date-cell">${r.endPayDate || '-'}</td>
-              <td>${r.remaining > 0 ? yen(r.remaining) : '-'}</td>
-              <td>${r.remainingSrc > 0 ? yen(r.remainingSrc) : '-'}</td>
-              <td>${yen(r.mDailySrc + r.remainingSrc)}</td>
+            ${payRows.map(r => `<tr>
+              <td class="date-cell">${r.date ? r.date.replace(/-/g,'/') : '未払（見積り）'}</td>
+              <td>${r.tm}月</td>
+              <td>${yen(r.amt)}</td>
+              <td>${yen(r.src)}</td>
             </tr>`).join('')}
             <tr class="total-row">
-              <td>合計</td>
-              <td class="date-cell">-</td>
-              <td>${yen(monthRows.reduce((s,r)=>s+r.mDailyAmt,0))}</td>
-              <td>${yen(monthRows.reduce((s,r)=>s+r.mDailySrc,0))}</td>
-              <td class="date-cell">-</td>
-              <td>${yen(monthRows.reduce((s,r)=>s+r.remaining,0))}</td>
-              <td>${yen(monthRows.reduce((s,r)=>s+r.remainingSrc,0))}</td>
-              <td>${yen(totalSrcTax)}</td>
+              <td class="date-cell">合計</td>
+              <td></td>
+              <td>${yen(payRows.reduce((s,r)=>s+r.amt,0))}</td>
+              <td>${yen(payRows.reduce((s,r)=>s+r.src,0))}</td>
             </tr>
           </tbody>
         </table>
-        <div class="wh-note">※ 本表は月別の参考内訳です。源泉徴収税額は各支払日ごとの支払額に基づき計算しています。<br>　（前払分は各前払支払日、月末精算分は翌月22日を支払日として算出）</div>
+        <div class="wh-note">※ 支払日ごとの参考明細です。支払い記録がある分は実績の額と実際の支払日、記録のない月末精算分は見積り額で表示しています。</div>
       </div>` : ''}
     </div>`;
   }
