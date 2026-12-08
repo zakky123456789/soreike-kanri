@@ -12066,9 +12066,10 @@ function renderWithholding() {
   const wareki = year >= 2019 ? `令和${year - 2018}` : year >= 1989 ? `平成${year - 1988}` : `昭和${year - 1925}`;
 
   // 摘要：月別報酬サマリー
-  const tekiyoLines = monthRows.map(r =>
-    `${r.m}月：報酬${yen(r.mReward)}／源泉${yen(r.mDailySrc + r.remainingSrc)}`
-  ).join('　');
+  // 支払ごとに1行（100万円超の判定は1回の支払単位のため、月合計にまとめると誤解される）
+  const tekiyoLines = payRows.map(r =>
+    `${r.date ? r.date.replace(/-/g, '/') + '支払' : '未払（見積り）'}（${r.tm}月分）：報酬（税込）${yen(r.amt)}／税抜${yen(taxExcluded(r.amt))}／源泉${yen(r.src)}`
+  ).join('\n');
   const invoiceInfo = (caster.invoice === 'yes' && caster.invoiceNo) ? `適格請求書番号：${escapeHtml(caster.invoiceNo)}` : '';
   const tekiyo = [invoiceInfo, tekiyoLines].filter(Boolean).join('\n');
 
